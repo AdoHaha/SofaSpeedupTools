@@ -30,7 +30,7 @@ def mesh(kind, length, width):
 
 
 def build(root, library, kind="tetra", length=16, width=3, constant=False,
-          stable=False, fast_fem=False, threads=4, checked=True, **options):
+          stable=False, fast_fem=False, threads=4, checked=True, shuffle_seed=None, **options):
     """Pass library=None for a native MatrixLinearSystem baseline."""
     names = {"tetra": ("tetrahedra", "TetrahedronFEMForceField"),
              "hexa": ("hexahedra", "HexahedronFEMForceField"),
@@ -41,6 +41,14 @@ def build(root, library, kind="tetra", length=16, width=3, constant=False,
     if (fast_fem or stable) and not library:
         raise ValueError("Supply the plugin path to use its components")
     points, cells, fixed = mesh(kind, length, width)
+    if shuffle_seed is not None:
+        # Test fixture only. Change vertex IDs consistently across every arm.
+        import numpy as np
+        order = np.random.default_rng(shuffle_seed).permutation(len(points))
+        inverse = np.argsort(order)
+        points = [points[i] for i in order]
+        cells = inverse[cells].tolist()
+        fixed = inverse[fixed].tolist()
     root.dt.value = 0.002
     root.gravity.value = [0.0, -9.81, 0.0]
     for component in ("LinearSystem", "LinearSolver.Direct", "ODESolver.Backward", "Mass",

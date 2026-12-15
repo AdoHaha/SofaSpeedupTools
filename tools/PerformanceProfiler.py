@@ -98,7 +98,7 @@ class PerformanceProfiler:
 
         if not calls:
             raise RuntimeError("No SOFA timer records available")
-        scopes = ("buildStiffness", "MBKSolve", "patternAnalysis", "factorization",
+        scopes = ("buildStiffness", "MBKSolve", "patternAnalysis", "factorization", "bandOrdering",
                   "copyMatrixData", "ComputeForce", "collision")
         report = dict(steps=steps, warmup=warmup, animation_ms=wall/steps,
                       inclusive_ms={k: totals[k]/steps for k in scopes},
@@ -110,16 +110,23 @@ class PerformanceProfiler:
         trials, cautions = report["trials"], report["cautions"]
         width = _half_width(system) if previous and not changes[0] else None
         report["half_bandwidth"] = width
-        # A conservative screen for the optional natural-order SPD path.
-        if (width is not None and 0 < width <= 128 and totals["factorization"] >= wall*.30
+        # A conservative screen for optional SPD paths. Width alone cannot
+        # predict whether a graph admits a narrow ordering.
+        if (width is not None and width > 0 and totals["factorization"] >= wall*.30
                 and calls["MBKSolve"] == steps and classes["StablePatternSolver"] == 1
                 and not classes["EigenSimplicialLDLT"]):
             solver = next(o for o in objects if o.getClassName() == "StablePatternSolver")
             setting = solver.findData("maxHalfBandwidth")
-            if (setting is not None and setting.value == 0 and
+            if (width <= 128 and setting is not None and setting.value == 0 and
                     (width+4)*system.A().shape[0]*8 <= 64*1024*1024):
                 trials.append(f"StablePatternSolver(maxHalfBandwidth={width})")
                 cautions.append("Confirm positive definiteness and check residuals before using band Cholesky.")
+            if width > 128 and setting is not None and setting.value < width and hasattr(solver, "reorderBand"):
+                if not solver.reorderBand.value:
+                    trials.append("StablePatternSolver(maxHalfBandwidth=128, reorderBand=True)")
+                    cautions.append("For SPD systems, check selectedHalfBandwidth, bandFallbacks and residuals.")
+                elif solver.bandFallbacks.value:
+                    cautions.append("Band trials have fallen back to Eigen. Check width, storage and pivots.")
         if totals["buildStiffness"] >= wall*.20:
             if ("MatrixLinearSystem", "CompressedRowSparseMatrixd") in components:
                 trials.append("CheckedMatrixLinearSystem")

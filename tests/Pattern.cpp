@@ -57,4 +57,18 @@ int main()
         throw std::runtime_error("Band fallback counts");
     solver.bandLimit.setValue(0);
     run(5,1,.25,6);
+    // Same size and row offsets, different column IDs. A new search may
+    // switch back to identity. A failed permuted pivot must solve in the
+    // original coordinates via Eigen, then recover on the next inversion.
+    solver.bandLimit.setValue(1);
+    solver.reorderBand.setValue(true);
+    run(5,2,.75,6);
+    run(5,2,0.,6);
+    run(5,2,.5,7,true);
+    run(5,2,-1.,7);
+    run(5,1,.75,7);
+    run(4,2,.5,7);
+    if (solver.orderingBuilds.getValue()!=3 || solver.reorderedFactors.getValue()!=4 ||
+        solver.bandFallbacks.getValue()!=3 || solver.selectedWidth.getValue()!=1)
+        throw std::runtime_error("Permutation key, pivot fallback or natural order selection");
 }

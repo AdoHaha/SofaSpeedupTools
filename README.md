@@ -8,6 +8,7 @@ SofaSpeedupTools is a toolkit of opt-in performance components for SOFA
 | Writing double 3×3 stiffness blocks to scalar compressed row sparse (CRS) storage | `CheckedMatrixLinearSystem` |
 | Repeating symbolic analysis in EigenSimplicialLDLT on a stable stored pattern | `StablePatternSolver` |
 | Numerical factorization of a narrow symmetric positive definite system | `StablePatternSolver` with `maxHalfBandwidth` |
+| Widely numbered vertices on a locally connected mesh | Add `reorderBand=True` to the band trial |
 | Computing local stiffness matrices in TetrahedronFEMForceField | `FastFEM` |
 
 Use the optional Python profiler below to choose a trial. The three
@@ -69,8 +70,9 @@ It suggests assembly or tetrahedron trials when stiffness consumes at least
 20% of animation time. A solver trial requires at least two symbolic analyses
 using at least 5% of time, changing zero-filtered patterns and a stable
 stored layout. For an existing StablePatternSolver, the profiler also
-screens for a stable half-bandwidth up to 128 and factorization taking
-at least 30% of animation time. These are screening thresholds. The measurements cover
+screens for a stable graph and factorization taking at least 30% of animation
+time. It suggests direct band storage at widths up to 128 and a reordering
+trial on wider graphs. These are screening thresholds. The measurements cover
 the whole graph and include nested scopes, so avoid adding their percentages.
 With several systems, isolate the relevant solve before drawing conclusions.
 Use separate uninstrumented runs to establish actual speedup.
@@ -126,6 +128,49 @@ symmetry. The scene's Eigen ordering applies to the fallback only.
   and require no Eigen symbolic analysis. Check residuals and compare
   trajectories with native SOFA. Differences from floating-point ordering
   can matter in long simulations or at contact transitions.
+
+#### Solver-side mesh reordering
+
+When vertex IDs are far apart despite short geometric edges, try the same
+band limit with `reorderBand` enabled. Keep the scene's vertex numbering,
+topology, mappings, constraints and system links unchanged.
+
+```python
+solver = node.addObject("StablePatternSolver", name="solver",
+                        linearSystem="@system", maxHalfBandwidth=128,
+                        reorderBand=True, checkResidual=True)
+```
+
+The default is off. A positive band limit is required. The search uses the
+stored coupling graph, including explicit zeros. It groups consecutive triples
+when the matrix dimension is divisible by three, which favors Vec3d meshes.
+For other dimensions it orders scalar degrees of freedom. Mixed layouts
+may benefit less. Degree-ordered breadth-first traversals from both ends
+of each component produce candidate orders. Small components also get
+neighbor smoothing and local swaps to shorten long edges.
+
+The solver compares the **actual scalar bandwidth** against the original
+order. It keeps the original on ties or regressions. Only a strictly narrower
+permutation is used, subject to the same width, storage and pivot checks.
+The solver packs the permuted lower triangle and right-hand side, then
+returns the solution in the scene's original order. SOFA's assembled matrix
+stays in place. The numeric factor is rebuilt each inversion. A change to
+row offsets or column IDs triggers a fresh search, even at constant entry count.
+
+| Data field | What to check |
+|---|---|
+| `halfBandwidth` | Width before reordering |
+| `selectedHalfBandwidth` | Width chosen for the trial, including trials that fall back |
+| `orderingBuilds` | One search on a fixed graph |
+| `reorderedFactorizations` | Count of successful band factorizations using a permutation |
+| `bandFallbacks` | How often Eigen LDLT was needed |
+
+These widths refer to the most recent enabled band trial. The 64 MiB limit
+applies to the factor array. Additional graph storage scales with the
+number of rows and stored entries. Include ordering time when comparing
+short runs or frequently changing graphs. A narrow order may still be
+slower than the sparse solver. Confirm accuracy with `checkResidual` and
+turn it off for timing.
 
 ### FastFEM
 
@@ -240,6 +285,8 @@ python3 tests/variants.py "$SOFA_SPEEDUP_TOOLS_PLUGIN"
 python3 tests/accelerators.py "$SOFA_SPEEDUP_TOOLS_PLUGIN" accelerator-results
 python3 tests/accelerators.py "$SOFA_SPEEDUP_TOOLS_PLUGIN" band-results \
   --band --scenes hexa tetra triangle
+python3 tests/accelerators.py "$SOFA_SPEEDUP_TOOLS_PLUGIN" reorder-results \
+  --shuffle 42 --scenes hexa tetra triangle
 ```
 
 The audit compares hashes of CSR structure and values, positions and
@@ -251,14 +298,18 @@ state hashes. Results and individual logs are in the selected directory.
 The second C++ test changes the column graph while keeping row offsets
 identical, crosses zero, resizes the matrix and switches between backends.
 The third verifies band solves on generated positive definite matrices
-and rejects a singular pivot. The variants test covers
+and rejects a singular pivot. The fourth checks disconnected graphs,
+permutations, lower-only input and explicit zeros. The `--shuffle` test
+changes the vertex IDs consistently for all configurations and checks
+one cached search against the native trajectory. The variants test covers
 serial fallbacks and a second tile. The accelerator suite records profiler
 recommendations and validates each accelerator against native SOFA.
 See [benchmark results and limitations](BENCHMARKS.md).
 
 ## Distribution status
 
-Local 0.3.0 evaluation build. No public release or license grant has been
-made. Confirm authorship, attribution and licensing before redistribution.
+Version 0.4.0 is an evaluation build. Confirm authorship, attribution
+and licensing before redistribution. Adaptations of SOFA code are
+identified in the relevant source headers.
 SOFA is a separate dependency. Its SDK, binaries and example meshes are
 not included in this source bundle.

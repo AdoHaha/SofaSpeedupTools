@@ -1,5 +1,35 @@
 # SOFA 25.12.00 performance measurements
 
+## Version 0.4.0
+
+Each comparison below uses the same scene and assembly settings on
+both sides. Only reorderBand changes. The half-bandwidth limit is 128.
+The original ordering exceeds that limit, so its solve uses Eigen LDLT.
+The reordered solve uses band Cholesky. All configurations include
+checked assembly and the tetrahedral cases use four-thread FastFEM.
+Times are mean milliseconds per step.
+
+| Scene | Width before | Width after | Off | On | Gain |
+|---|---:|---:|---:|---:|---:|
+| Shuffled hexa | 1562 | 104 | 21.838 | 5.560 | 3.93× |
+| Shuffled tetra | 788 | 53 | 5.750 | 3.508 | 1.64× |
+| Shuffled triangle | 1574 | 35 | 5.429 | 3.220 | 1.69× |
+| Finger volume | 965 | 119 | 7.709 | 5.306 | 1.45× |
+
+The three included fixtures use deliberately shuffled vertex IDs
+(seed 42). Four runs each measured 100 steps after eight warmup steps,
+excluding the initial search. Reproduce with the README --shuffle command.
+The independent finger mesh retained its original numbering. Its six
+runs per configuration include the search in 100 steps. With the
+usual SparseLDLSolver it took 7.172 ms/step, giving 1.35× against
+that baseline. Each series alternated execution order. The finger
+mesh and test adapter are excluded from this source distribution.
+
+Separate 100-step audits found one ordering search, 100 reordered
+factorizations and no fallback per scene. All maximum relative residuals
+were below 1e-10. These are short, no-contact examples. Host load
+can change between series. Compare within each table.
+
 ## Version 0.3.0
 
 Each value below is mean animation time per step in milliseconds.

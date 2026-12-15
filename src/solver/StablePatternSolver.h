@@ -1,5 +1,6 @@
 #pragma once
 #include "BandCholesky.h"
+#include "BandOrdering.h"
 // Adapted from SOFA 25.12 EigenDirectSparseSolver.inl (SOFA contributors,
 // LGPL-2.1-or-later). Keep SOFA's ordering proxy, but retain explicit zeros.
 #include <sofa/component/linearsolver/direct/EigenSimplicialLDLT.h>
@@ -18,16 +19,22 @@ public:
     SOFA_CLASS(StablePatternSolver, LDLT);
     sofa::Data<unsigned> analyses, factors;
     sofa::Data<unsigned> bandLimit, bandwidth, bandFactors, bandFallbacks;
+    sofa::Data<bool> reorderBand;
+    sofa::Data<unsigned> selectedWidth, orderingBuilds, reorderedFactors;
     sofa::Data<bool> checkResidual;
     sofa::Data<double> residual;
 
     StablePatternSolver()
         : analyses(initData(&analyses, 0u, "symbolicAnalyses", "Structural analyses performed"))
         , factors(initData(&factors, 0u, "factorizations", "Successful numeric factorizations"))
-        , bandLimit(initData(&bandLimit, 0u, "maxHalfBandwidth", "Opt in to natural-order band Cholesky up to this width, 0 disables"))
+        , bandLimit(initData(&bandLimit, 0u, "maxHalfBandwidth", "Opt in to band Cholesky up to this width, 0 disables"))
         , bandwidth(initData(&bandwidth, 0u, "halfBandwidth", "Largest stored distance to diagonal on the last enabled trial"))
         , bandFactors(initData(&bandFactors, 0u, "bandFactorizations", "Successful band Cholesky factorizations"))
         , bandFallbacks(initData(&bandFallbacks, 0u, "bandFallbacks", "Enabled trials falling back to Eigen LDLT"))
+        , reorderBand(initData(&reorderBand, false, "reorderBand", "Try solver-local graph reordering for band Cholesky"))
+        , selectedWidth(initData(&selectedWidth, 0u, "selectedHalfBandwidth", "Width after comparing with natural order"))
+        , orderingBuilds(initData(&orderingBuilds, 0u, "orderingBuilds", "Band ordering searches on new stored graphs"))
+        , reorderedFactors(initData(&reorderedFactors, 0u, "reorderedFactorizations", "Successful permuted band factorizations"))
         , checkResidual(initData(&checkResidual, false, "checkResidual", "Measure relative residual after solve"))
         , residual(initData(&residual, -1., "lastResidual", "Relative L2 residual or -1 if disabled"))
     {}
@@ -55,18 +62,30 @@ public:
         // Never reuse numeric factors. Leave Eigen's pattern key untouched while
         // using the independent band storage, even if the graph changes.
         useBand = false;
+        permuted = false;
         if (const unsigned limit = bandLimit.getValue())
         {
-            const int width = BandCholesky::halfWidth(a.rows(), a.rowBegin.data(), a.colsIndex.data());
+            int width = BandCholesky::halfWidth(a.rows(), a.rowBegin.data(), a.colsIndex.data());
             bandwidth.setValue(unsigned(width));
+            if (reorderBand.getValue())
+            {
+                SCOPED_TIMER_VARNAME(orderTimer, "bandOrdering");
+                if (ordering.update(a.rows(),a.rowBegin.data(),a.colsIndex.data(),width))
+                    orderingBuilds.setValue(orderingBuilds.getValue()+1);
+                width = ordering.width();
+                permuted = ordering.permutation()!=nullptr;
+            }
+            selectedWidth.setValue(unsigned(width));
             if (unsigned(width) <= limit && BandCholesky::fits(a.rows(), width))
             {
                 SCOPED_TIMER_VARNAME(numericBand, "factorization");
-                useBand = band.factor(a.rows(), width, a.rowBegin.data(), a.colsIndex.data(), a.colsValue.data());
+                useBand = band.factor(a.rows(), width, a.rowBegin.data(), a.colsIndex.data(), a.colsValue.data(),
+                                      permuted ? ordering.permutation() : nullptr);
             }
             if (useBand)
             {
                 ready = true;
+                if (permuted) reorderedFactors.setValue(reorderedFactors.getValue()+1);
                 bandFactors.setValue(bandFactors.getValue()+1);
                 factors.setValue(factors.getValue()+1);
                 return;
@@ -107,7 +126,16 @@ public:
         const bool audit = checkResidual.getValue();
         Eigen::VectorXd rhs;
         if (audit) rhs = EigenVectorXdMap(b.ptr(), b.size());
-        if (useBand)
+        if (useBand && permuted)
+        {
+            // P A P^T y = P b. Restore x = P^T y before returning to SOFA.
+            const auto* p = ordering.permutation();
+            work.resize(a.rows());
+            for (int i=0; i<a.rows(); ++i) work[p[i]]=b[i];
+            band.solve(work.data(),work.data());
+            for (int i=0; i<a.rows(); ++i) x[i]=work[p[i]];
+        }
+        else if (useBand)
             band.solve(x.ptr(), b.ptr());
         else
             LDLT::solve(a, x, b);
@@ -126,6 +154,9 @@ public:
 private:
     bool ready = false;
     bool useBand = false;
+    bool permuted = false;
+    BandOrdering ordering;
+    std::vector<double> work;
     BandCholesky band;
     static bool valid(const Matrix& a)
     {

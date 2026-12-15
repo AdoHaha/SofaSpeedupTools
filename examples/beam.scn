@@ -1,0 +1,22 @@
+<?xml version="1.0"?>
+<!-- Preload SofaSpeedupTools with runSofa -l. Clamp the lower z face. -->
+<Node name="root" dt="0.002" gravity="0 -9.81 0">
+    <RequiredPlugin name="Sofa.Component.LinearSystem"/>
+    <RequiredPlugin name="Sofa.Component.LinearSolver.Direct"/>
+    <RequiredPlugin name="Sofa.Component.ODESolver.Backward"/>
+    <RequiredPlugin name="Sofa.Component.Topology.Container.Grid"/>
+    <RequiredPlugin name="Sofa.Component.StateContainer"/>
+    <RequiredPlugin name="Sofa.Component.Mass"/>
+    <RequiredPlugin name="Sofa.Component.Constraint.Projective"/>
+    <RequiredPlugin name="Sofa.Component.SolidMechanics.FEM.Elastic"/>
+    <DefaultAnimationLoop/>
+    <EulerImplicitSolver rayleighMass="0.1" rayleighStiffness="0.01"/>
+    <CheckedMatrixLinearSystem name="system"/>
+    <EigenSimplicialLDLT template="CompressedRowSparseMatrixd" linearSystem="@system"/>
+    <RegularGridTopology name="grid" nx="4" ny="4" nz="17"
+                         xmin="0" xmax="0.2" ymin="0" ymax="0.2" zmin="0" zmax="1"/>
+    <MechanicalObject template="Vec3d" name="dofs" position="@grid.position"/>
+    <UniformMass totalMass="1"/>
+    <HexahedronFEMForceField method="large" youngModulus="200000" poissonRatio="0.3"/>
+    <FixedProjectiveConstraint indices="0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15"/>
+</Node>
